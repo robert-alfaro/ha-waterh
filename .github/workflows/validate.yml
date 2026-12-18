@@ -26,7 +26,7 @@ jobs:
       - uses: home-assistant/actions/hassfest@master
 
   tests:
-    name: Tests
+    name: Tests (HA 2026.2, pinned)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,4 +36,27 @@ jobs:
           cache: pip
           cache-dependency-path: requirements_test.txt
       - run: pip install -r requirements_test.txt
+      - run: python -m pytest -q -p no:cacheprovider
+
+  tests-latest:
+    name: Tests (latest HA)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install pytest-homeassistant-custom-component
+      # Install the requirements of the core integrations the tests load, at
+      # whatever versions that Home Assistant release pins.
+      - name: Install core integration requirements
+        run: |
+          python - <<'PY' > core_requirements.txt
+          import json, pathlib, homeassistant.components as c
+          root = pathlib.Path(c.__file__).parent
+          for name in ("bluetooth", "usb", "recorder"):
+              manifest = json.loads((root / name / "manifest.json").read_text())
+              print("\n".join(manifest.get("requirements", [])))
+          PY
+          pip install -r core_requirements.txt
       - run: python -m pytest -q -p no:cacheprovider

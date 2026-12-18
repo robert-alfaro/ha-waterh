@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 import logging
@@ -348,7 +349,12 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
     def _update_firmware(self, firmware: str) -> None:
         registry = dr.async_get(self.hass)
         if getter := getattr(registry, "async_get_device_by_identifier", None):
-            device = getter((DOMAIN, self.address))
+            # Newer HA takes the owning entry (identifiers are unique per entry
+            # only); some earlier versions took the identifier alone.
+            if "config_entry_id" in inspect.signature(getter).parameters:
+                device = getter((DOMAIN, self.address), self.config_entry.entry_id)
+            else:
+                device = getter((DOMAIN, self.address))
         else:
             device = registry.async_get_device(identifiers={(DOMAIN, self.address)})
         if device:
