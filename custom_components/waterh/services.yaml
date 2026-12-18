@@ -1,0 +1,23 @@
+get_drinks:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: waterh
+    start:
+      required: false
+      selector:
+        datetime:
+    end:
+      required: false
+      selector:
+        datetime:
+
+clear_history:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: waterh

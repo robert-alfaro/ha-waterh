@@ -1,0 +1,223 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Pick the bottle to add. Pick it up or tap it first so it wakes and advertises.",
+        "data": {
+          "address": "Bottle"
+        }
+      },
+      "bluetooth_confirm": {
+        "description": "Add {name}? Wake the bottle (pick it up or tap it) before you submit, and close the waterH app on your phone: the bottle only accepts one connection at a time."
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the bottle. Wake it up, make sure the phone app is not connected, and try again.",
+      "unknown": "Unexpected error, see the logs."
+    },
+    "abort": {
+      "already_configured": "This bottle is already configured.",
+      "no_devices_found": "No WaterH bottles found nearby. Wake the bottle and make sure a Bluetooth adapter or an active ESPHome Bluetooth proxy is in range.",
+      "not_supported": "This device is not a WaterH bottle."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "poll_interval": "Poll interval (minutes)",
+          "fetch_logs": "Read drink logs from the bottle",
+          "clear_logs": "Clear logs on the bottle after reading them",
+          "sync_time": "Keep the bottle clock in sync",
+          "push_today_amount": "Send today's intake to the bottle display",
+          "volume_unit": "Volume unit"
+        },
+        "data_description": {
+          "clear_logs": "Only turn this on if you don't use the waterH phone app. Once cleared, the app never sees those drinks.",
+          "push_today_amount": "Overwrites the daily total shown by the bottle with what Home Assistant counted.",
+          "volume_unit": "The bottle always measures in mL. This sets the daily goal's unit and the unit new volume sensors start with; Automatic follows your Home Assistant unit system. An existing sensor keeps its unit, which you can change in that entity's settings."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery": {
+        "name": "Battery"
+      },
+      "water_temperature": {
+        "name": "Water temperature"
+      },
+      "tds": {
+        "name": "TDS"
+      },
+      "water_level": {
+        "name": "Water level"
+      },
+      "water_volume_raw": {
+        "name": "Water volume (raw)"
+      },
+      "intake_today": {
+        "name": "Intake today"
+      },
+      "drinks_today": {
+        "name": "Drinks today"
+      },
+      "intake_total": {
+        "name": "Total intake"
+      },
+      "last_drink": {
+        "name": "Last drink"
+      },
+      "last_drink_time": {
+        "name": "Last drink time"
+      },
+      "last_contact": {
+        "name": "Last contact"
+      },
+      "bottle_clock": {
+        "name": "Bottle clock"
+      },
+      "firmware": {
+        "name": "Firmware"
+      },
+      "goal_progress": {
+        "name": "Goal progress"
+      }
+    },
+    "binary_sensor": {
+      "charging": {
+        "name": "Charging"
+      }
+    },
+    "number": {
+      "daily_goal": {
+        "name": "Daily goal"
+      }
+    },
+    "select": {
+      "light_mode": {
+        "name": "Reminder light mode",
+        "state": {
+          "default_blue": "Default blue",
+          "breathe": "Breathe",
+          "calm": "Calm",
+          "rainbow_pulse": "Rainbow pulse",
+          "warmth": "Warmth",
+          "christmas": "Christmas"
+        }
+      },
+      "light_color": {
+        "name": "Reminder light color",
+        "state": {
+          "red": "Red",
+          "yellow": "Yellow",
+          "green": "Green",
+          "cyan": "Cyan",
+          "blue": "Blue",
+          "purple": "Purple",
+          "white": "White"
+        }
+      },
+      "reminder_mode": {
+        "name": "Reminder mode",
+        "state": {
+          "off": "Off",
+          "periodic": "Periodic (glow every interval)",
+          "smart": "Smart (glow if I haven't drunk)"
+        }
+      },
+      "reminder_interval": {
+        "name": "Reminder interval"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Refresh"
+      },
+      "flash_light": {
+        "name": "Flash light"
+      },
+      "sync_time": {
+        "name": "Sync clock"
+      },
+      "recalibrate": {
+        "name": "Recalibrate"
+      }
+    },
+    "text": {
+      "display_text": {
+        "name": "Bottle name"
+      }
+    },
+    "switch": {
+      "show_name": {
+        "name": "Show name on display"
+      }
+    },
+    "time": {
+      "reminder_start": {
+        "name": "Reminders start"
+      },
+      "reminder_end": {
+        "name": "Reminders end"
+      }
+    },
+    "update": {
+      "firmware_update": {
+        "name": "Firmware"
+      }
+    }
+  },
+  "selector": {
+    "volume_unit": {
+      "options": {
+        "auto": "Automatic (Home Assistant unit system)",
+        "ml": "Millilitres (mL)",
+        "fl_oz": "US fluid ounces (fl. oz.)"
+      }
+    }
+  },
+  "services": {
+    "get_drinks": {
+      "name": "Get drinks",
+      "description": "Returns the drink log of a bottle for a time range (default: today). Each record says whether it came from the bottle's exact offline log or was estimated from its daily counter.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Bottle",
+          "description": "The WaterH bottle."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Start of the range. Defaults to the start of today."
+        },
+        "end": {
+          "name": "End",
+          "description": "End of the range (exclusive). Defaults to one day after the start."
+        }
+      }
+    },
+    "clear_history": {
+      "name": "Clear history",
+      "description": "Permanently deletes this bottle's stored drink log, all its yearly archive files and its imported intake statistics. Removing and re-adding the bottle keeps its history; this is the way to start over.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Bottle",
+          "description": "The WaterH bottle."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_bottle": {
+      "message": "That isn't a WaterH bottle."
+    },
+    "bottle_not_loaded": {
+      "message": "That bottle isn't loaded."
+    },
+    "end_before_start": {
+      "message": "The end of the range must be after its start."
+    }
+  }
+}

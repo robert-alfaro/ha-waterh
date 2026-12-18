@@ -1,0 +1,25 @@
+{
+  "domain": "waterh",
+  "name": "WaterH Smart Bottle",
+  "after_dependencies": [
+    "recorder"
+  ],
+  "bluetooth": [
+    {
+      "local_name": "WaterH*",
+      "connectable": true
+    }
+  ],
+  "codeowners": [
+    "@robert-alfaro"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "bluetooth_adapters"
+  ],
+  "documentation": "https://github.com/robert-alfaro/ha-waterh",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/robert-alfaro/ha-waterh/issues",
+  "version": "0.4.0"
+}

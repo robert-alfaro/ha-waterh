@@ -1,0 +1,16 @@
+# WaterH's app and anything derived from it: copyrighted, never publish.
+*.apk
+*.xapk
+decompiled/
+dex/
+extracted/
+
+# Local reverse-engineering tools.
+tools/
+
+# Python / test noise.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
