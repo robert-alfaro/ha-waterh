@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
@@ -148,10 +148,9 @@ class FakeBottle:
                 return
             # Real format: chunk length includes the 06 byte, the stream
             # length includes every chunk's 2 byte header.
-            first = self.logs[0]
-            chunks = [
-                b"".join(self.logs[i : i + 10]) for i in range(1, len(self.logs), 10)
-            ]
+            batch = self.logs[:48]  # never hands over more at once
+            first = batch[0]
+            chunks = [b"".join(batch[i : i + 10]) for i in range(1, len(batch), 10)]
             total = len(first) + 2 + sum(len(c) + 2 for c in chunks)
             self._notify(
                 None,
@@ -213,7 +212,7 @@ async def test_full_poll(hass: HomeAssistant) -> None:
         ]
     )
     events = []
-    hass.bus.async_listen(EVENT_DRINK, events.append)
+    hass.bus.async_listen(EVENT_DRINK, callback(lambda event: events.append(event)))
 
     await _setup(hass, bottle)
 
@@ -317,7 +316,7 @@ async def test_every_logged_sip_is_a_drink(hass: HomeAssistant, hass_storage) ->
     reading = {"today": 360}
     bottle = FakeBottle([], full_frame=lambda: boost_frame(reading["today"], now))
     events = []
-    hass.bus.async_listen(EVENT_DRINK, events.append)
+    hass.bus.async_listen(EVENT_DRINK, callback(lambda event: events.append(event)))
     entry = await _setup(hass, bottle)
 
     def st(key: str) -> str:
@@ -367,36 +366,97 @@ def _full_log(now: datetime) -> list[bytes]:
     return [log_rec(now.replace(hour=0, minute=i), 10) for i in range(48)]
 
 
-async def test_upgrade_with_full_log(hass: HomeAssistant, hass_storage) -> None:
-    """0.4.1 never cleared the log: it filled up and only estimates were left."""
+async def test_upgrade_from_0_4_1(hass: HomeAssistant, hass_storage) -> None:
+    """0.4.1 never cleared the log, so newer records waited behind 48 old ones.
+
+    They all arrive in the first session and replace the estimates HA made
+    of the same water.
+    """
     now = dt_util.now().replace(tzinfo=None, second=0, microsecond=0)
-    logs = p.parse_log_records(b"".join(_full_log(now)))
-    ts = now.replace(hour=0, minute=50).isoformat()
+    old = _full_log(now)
+    late = [log_rec(now.replace(hour=0, minute=50 + i), 10) for i in range(6)]
+    logs = p.parse_log_records(b"".join(old))
     hass_storage[STORE_KEY] = {
         "version": 1,
         "minor_version": 1,
         "key": STORE_KEY,
         "data": {
             "seen": [log.key for log in logs],
-            "bottle_last": {"day": now.date().isoformat(), "amount": 60},
-            "drinks": [{"ts": ts, "ml": 60, "src": "counter"}],
+            "bottle_last": {"day": now.date().isoformat(), "amount": 555},
+            "drinks": [
+                {"ts": log.timestamp.isoformat(), "ml": log.amount, "src": "log"}
+                for log in logs
+            ]
+            # 15 mL of this never made it to the log HA can read.
+            + [{"ts": now.replace(hour=0, minute=52).isoformat(), "ml": 45, "src": "counter"}]
+            + [{"ts": now.replace(hour=0, minute=58).isoformat(), "ml": 30, "src": "counter"}],
         },
     }
-    bottle = FakeBottle(_full_log(now))
+    bottle = FakeBottle(old + late)
     # The options saved by 0.4.1 must not keep the log from being cleared.
     entry = await _setup(hass, bottle, {"fetch_logs": True, "clear_logs": False})
     assert bottle.logs == []
     assert not ir.async_get(hass).issues
-    data = entry.runtime_data.data
-    assert (data.today_ml, data.drinks_today) == (60, 1)  # history untouched
+    entries = _stored(hass_storage)["drinks"]
+    assert [e["ml"] for e in entries if e["src"] == "counter"] == [15]
+    assert entry.runtime_data.data.today_ml == 555
 
-    bottle.logs = [
-        log_rec(now.replace(hour=0, minute=51), 25),
-        log_rec(now.replace(hour=0, minute=52), 35),
+
+async def test_cleanup_after_0_4_2(hass: HomeAssistant, hass_storage) -> None:
+    """A real day where 0.4.2 stored late records next to their estimates."""
+    today = dt_util.now().date().isoformat()
+    day = [
+        ("02:57:11", 51, "log"),
+        ("02:57:18", 70, "log"),
+        ("02:59:37", 121, "counter"),
+        ("03:04:17", 23, "log"),
+        ("03:04:39", 23, "counter"),
+        ("03:05:17", 18, "log"),
+        ("07:58:10", 39, "log"),
+        ("08:02:30", 57, "counter"),
+        ("12:04:30", 27, "log"),
+        ("12:08:38", 27, "counter"),
+        ("12:50:06", 38, "log"),
+        ("12:50:39", 23, "log"),
+        ("12:51:19", 36, "log"),
+        ("12:52:16", 16, "log"),
+        ("12:55:39", 31, "log"),
     ]
-    await _poll(hass, entry, bottle)
-    data = entry.runtime_data.data
-    assert (data.today_ml, data.drinks_today) == (120, 3)
+    hass_storage[STORE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": STORE_KEY,
+        "data": {
+            "seen": [],
+            "stats_imported": True,
+            "goal": 3250,
+            "drinks": [
+                # The log records before this one don't add up to it: kept.
+                {"ts": "2026-01-02T10:00:00", "ml": 40, "src": "log"},
+                {"ts": "2026-01-02T10:05:00", "ml": 90, "src": "counter"},
+            ]
+            + [{"ts": f"{today}T{ts}", "ml": ml, "src": src} for ts, ml, src in day],
+        },
+    }
+    now = dt_util.now().replace(tzinfo=None)
+    bottle = FakeBottle([], full_frame=lambda: boost_frame(372, now))
+    calls = []
+    with (
+        patch("custom_components.waterh.statistics._recorder_ready", return_value=True),
+        patch(
+            "homeassistant.components.recorder.statistics.async_add_external_statistics",
+            lambda hass, meta, rows: calls.append(list(rows)),
+        ),
+    ):
+        await _setup(hass, bottle)
+    assert hass.states.get("sensor.waterh_test_intake_today").state == "372"
+    assert hass.states.get("sensor.waterh_test_drinks_today").state == "11"
+    assert hass.states.get("sensor.waterh_test_goal_progress").state == "11"
+    assert hass.states.get("sensor.waterh_test_total_intake").state == "502"
+    sources = [e["src"] for e in _stored(hass_storage)["drinks"]]
+    assert sources.count("counter") == 1
+    # 08:00 held only an estimate: its old, higher sum must be overwritten.
+    assert [r["sum"] - 130 for r in calls[0]] == [121, 162, 201, 201, 372]
 
 
 async def test_full_log_issues(hass: HomeAssistant) -> None:
@@ -420,10 +480,9 @@ async def test_log_that_does_not_clear(hass: HomeAssistant) -> None:
     bottle = FakeBottle(_full_log(now))
     bottle.clears = False
     entry = await _setup(hass, bottle)
-    registry = ir.async_get(hass)
-    assert not registry.issues
-    await _poll(hass, entry, bottle)
-    assert [i.translation_key for i in registry.issues.values()] == ["log_not_cleared"]
+    issues = ir.async_get(hass).issues.values()
+    assert [i.translation_key for i in issues] == ["log_not_cleared"]
+    assert bottle.writes.count(p.CMD_GET_WATER_LOGS) == 2  # gives up
     assert entry.runtime_data.data.drinks_today == 48
 
 

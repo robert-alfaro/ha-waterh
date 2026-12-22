@@ -14,6 +14,7 @@ from bleak_retry_connector import (
     establish_connection,
 )
 
+from .const import LOG_BATCH_RECORDS
 from .protocol import (
     CMD_GET_ALL,
     CMD_GET_WATER_LOGS,
@@ -48,6 +49,7 @@ _LOGGER = logging.getLogger(__name__)
 
 DATA_TIMEOUT = 10.0
 LOGS_TIMEOUT = 15.0
+LOGS_CLEAR_WAIT = 0.5  # what the app waits after clearing records
 COMMAND_GAP = 0.3
 RECALIBRATE_TIMEOUT = 30.0
 SIGNATURE_STEP_TIMEOUT = 5.0
@@ -98,9 +100,10 @@ class WaterHClient:
     ) -> SessionResult:
         """Connect, perform the requested steps, then disconnect.
 
-        With ``save_logs`` the drink log is read as well. Once it has arrived
-        completely, ``save_logs`` must store it and return whether the bottle
-        may delete it.
+        With ``save_logs`` the drink log is read as well. The bottle sends it
+        in batches; each time one has arrived completely, ``save_logs`` must
+        store it and return whether the bottle may delete it. ``logs`` in the
+        result is the last batch.
         """
         async with self._lock:
             device = self._ble_device_callback()
@@ -229,7 +232,14 @@ class WaterHClient:
                 for payload in commands_after_state(result.state):
                     await write(payload)
 
-            if save_logs:
+            previous: list[WaterLog] | None = None
+            while save_logs:
+                logs_done.clear()
+                logs_total_bytes = None
+                logs_received_bytes = 0
+                result.logs = []
+                result.log_records = 0
+                result.logs_complete = False
                 await write(CMD_GET_WATER_LOGS)
                 try:
                     await asyncio.wait_for(logs_done.wait(), LOGS_TIMEOUT)
@@ -241,13 +251,20 @@ class WaterHClient:
                         logs_total_bytes,
                     )
                 # Like the app: delete the records only after they are safe.
-                if (
+                if not (
                     result.logs_complete
                     and await save_logs(result)
                     and result.log_records
                 ):
-                    await write(cmd_ack_water_logs(result.log_records))
-                    result.logs_acknowledged = True
+                    break
+                await write(cmd_ack_water_logs(result.log_records))
+                result.logs_acknowledged = True
+                # A full batch may have more behind it. The same one again
+                # means the bottle didn't clear it.
+                if result.log_records < LOG_BATCH_RECORDS or result.logs == previous:
+                    break
+                previous = result.logs
+                await asyncio.sleep(LOGS_CLEAR_WAIT)
 
             if clear_signature:
                 await write(CMD_SIGNATURE_CLEAR)

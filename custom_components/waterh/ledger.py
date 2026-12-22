@@ -11,7 +11,8 @@ own records. ``src`` says how we know about it:
   entries.
 - ``migrated``: one entry per day carried over from the old per-day totals.
 - ``counter``, ``catchup``: estimates from the bottle's daily counter written
-  by 0.4.0 and 0.4.1. Kept as they are, never written anymore.
+  by 0.4.0 and 0.4.1. Never written anymore, and removed once the log
+  records of the same water arrive.
 
 ``n`` is the number of drinks the entry stands for (1 when absent).
 
@@ -27,6 +28,7 @@ from typing import Any
 
 SRC_LOG = "log"
 SRC_MIGRATED = "migrated"
+ESTIMATES = ("counter", "catchup")
 
 
 def entry_time(entry: dict[str, Any]) -> datetime:
@@ -90,6 +92,42 @@ class DrinkLedger:
             + sum(self.year_totals.values())
             + sum(e["ml"] for e in self.entries)
         )
+
+    def replace_estimate(self, when: datetime, amount: int) -> str | None:
+        """Take a late log record out of the estimate that already counted it.
+
+        An estimate covers the time since the read before it, so that is the
+        first one after the record on the same day. Returns its time.
+        """
+        ts = when.replace(tzinfo=None, microsecond=0).isoformat()
+        for entry in self.day(ts[:10]):
+            if entry["src"] in ESTIMATES and entry["ts"] >= ts:
+                entry["ml"] -= amount
+                if entry["ml"] <= 0:
+                    self.entries.remove(entry)
+                return entry["ts"]
+        return None
+
+    def remove_duplicate_estimates(self) -> list[str]:
+        """Clean up after 0.4.2, which added late records next to estimates.
+
+        An estimate goes only if the log records right before it add up to
+        exactly its amount. Returns the times of those removed.
+        """
+        removed = []
+        logs: list[dict[str, Any]] = []
+        for entry in list(self.entries):
+            if entry["src"] == SRC_LOG:
+                logs.append(entry)
+            elif entry["src"] in ESTIMATES:
+                left = entry["ml"]
+                while left > 0 and logs and logs[-1]["ts"][:10] == entry["ts"][:10]:
+                    left -= logs.pop()["ml"]
+                logs.clear()
+                if left == 0:
+                    self.entries.remove(entry)
+                    removed.append(entry["ts"])
+        return removed
 
     def pop_years_before(self, year: int) -> dict[int, list[dict[str, Any]]]:
         """Remove and return entries of years before ``year``, by year."""

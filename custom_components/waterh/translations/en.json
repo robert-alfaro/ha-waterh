@@ -35,7 +35,7 @@
         "data_description": {
           "push_today_amount": "Overwrites the daily total shown by the bottle with what Home Assistant counted.",
           "volume_unit": "The bottle always measures in mL. This sets the daily goal's unit and the unit new volume sensors start with; Automatic follows your Home Assistant unit system. An existing sensor keeps its unit, which you can change in that entity's settings.",
-          "keep_logs": "Home Assistant normally deletes the bottle's drink log after saving it, like the waterH app does. Turn this on only if you also use the phone app and it should still see those drinks. The bottle stops logging drinks when its log is full, so the app then has to sync every few days."
+          "keep_logs": "Home Assistant normally deletes the bottle's drink log after saving it, like the waterH app does. Turn this on only if you also use the phone app and it should still see those drinks. The bottle only hands over its 48 oldest drinks, so Home Assistant then gets no newer ones until the app syncs."
         }
       }
     }
@@ -221,12 +221,12 @@
   },
   "issues": {
     "log_full": {
-      "title": "{name}: the drink log is full",
-      "description": "The bottle's drink log is full, so new drinks are no longer recorded. Sync the bottle with the waterH phone app, or turn off **Keep drink logs on the bottle** in this integration's options so Home Assistant clears the log."
+      "title": "{name}: new drinks are waiting on the bottle",
+      "description": "The bottle only hands over its 48 oldest drinks, and Home Assistant is set to keep those on the bottle, so it can't read newer ones. Sync the bottle with the waterH phone app, or turn off **Keep drink logs on the bottle** in this integration's options."
     },
     "log_not_cleared": {
       "title": "{name}: the drink log could not be cleared",
-      "description": "Home Assistant saved the bottle's drink log and asked the bottle to delete it, but the log is still full, so new drinks are not recorded. Syncing once with the waterH phone app should clear it. Please report this with debug logs."
+      "description": "Home Assistant saved the bottle's oldest drinks and asked the bottle to delete them, but it still sends the same ones, so newer drinks can't be read. Syncing once with the waterH phone app should clear them. Please report this with debug logs."
     }
   }
 }

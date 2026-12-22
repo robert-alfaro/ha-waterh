@@ -36,8 +36,8 @@ CLOCK_DRIFT_TOLERANCE = 60  # seconds
 STORAGE_VERSION = 1
 MAX_STORED_LOG_KEYS = 3000
 
-# The bottle stops logging drinks once its log holds this many records
-# (seen on a Boost 32oz, firmware 1.1.3) until the log is cleared.
-BOTTLE_LOG_CAPACITY = 48
+# The bottle hands over its oldest records, at most this many at a time (seen
+# on a Boost 32oz, firmware 1.1.3). Newer ones wait until those are cleared.
+LOG_BATCH_RECORDS = 48
 
 EVENT_DRINK = f"{DOMAIN}_drink"

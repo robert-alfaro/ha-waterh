@@ -23,7 +23,6 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from .client import SessionResult, WaterHClient, WaterHError
 from .const import (
     ADVERTISEMENT_REFRESH_COOLDOWN,
-    BOTTLE_LOG_CAPACITY,
     CLOCK_DRIFT_TOLERANCE,
     CONF_KEEP_LOGS,
     CONF_MODEL,
@@ -38,6 +37,7 @@ from .const import (
     DEFAULT_VOLUME_UNIT,
     DOMAIN,
     EVENT_DRINK,
+    LOG_BATCH_RECORDS,
     MAX_STORED_LOG_KEYS,
     STORAGE_VERSION,
     VOLUME_UNIT_AUTO,
@@ -131,12 +131,14 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         self.ledger = DrinkLedger(self._stored)
         # Earliest drink time whose hour must be (re)written to statistics.
         self._stats_dirty_from: datetime | None = None
+        # Times of removed entries: their hours need rewriting even if empty.
+        self._stats_removed: list[str] = []
         self._seen: set[str] = set()
         self._last_state: BottleState | None = None
         self._last_contact: datetime | None = None
         self._last_refresh_monotonic = 0.0
-        # The previous read found a full log and told the bottle to clear it.
-        self._cleared_full_log = False
+        # The previous batch was a full one and the bottle was told to clear it.
+        self._cleared_full_batch = False
         self._unsub_adv: CALLBACK_TYPE | None = None
 
     # ------------------------------------------------------------------ setup
@@ -153,10 +155,23 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         """Load persisted history and start listening for advertisements."""
         self._stored = await self._store.async_load() or {}
         self._stored.setdefault("seen", [])
-        self._stored.pop("bottle_last", None)  # until 0.4.1
+        # Written until 0.4.1 and dropped by 0.4.2, which duplicated estimates.
+        from_0_4_2 = "bottle_last" not in self._stored
+        self._stored.pop("bottle_last", None)
         self.ledger = DrinkLedger(self._stored)
         if "daily" in self._stored:
             self._migrate_daily_totals()
+        if not self._stored.get("estimates_checked"):
+            if from_0_4_2 and (removed := self.ledger.remove_duplicate_estimates()):
+                for ts in removed:
+                    self._mark_removed(ts)
+                _LOGGER.info(
+                    "%s: removed %s estimates that log records had replaced",
+                    self.address,
+                    len(removed),
+                )
+            self._stored["estimates_checked"] = True
+            await self._store.async_save(self._stored)
         if not self._stored.get("stats_imported") and self.ledger.entries:
             self._stats_dirty_from = entry_time(self.ledger.entries[0])
         self._seen = set(self._stored["seen"])
@@ -282,32 +297,25 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         return len(new_logs)
 
     async def _async_save_logs(self, result: SessionResult) -> bool:
-        """Store a complete log; returns whether the bottle may delete it.
+        """Store a batch of the log; returns whether the bottle may delete it.
 
         The bottle's log is the only source of drinks. It has to be cleared
-        after reading, as the app does: when full, the bottle silently stops
-        logging.
+        after reading, as the app does: the bottle only hands over its oldest
+        records, and newer ones wait behind them.
         """
         new = self._record_new_logs(result)
         if new:
             await self._async_persist()
         keep = self._opt(CONF_KEEP_LOGS, DEFAULT_KEEP_LOGS)
-        full = result.log_records >= BOTTLE_LOG_CAPACITY
-        if full and new and not keep:
-            _LOGGER.warning(
-                "%s: the bottle's log was full (%s records); drinks taken after "
-                "it filled up were not logged",
-                self.address,
-                result.log_records,
-            )
+        full = result.log_records >= LOG_BATCH_RECORDS
         self._update_log_issue(
             "log_full"
             if full and keep
             else "log_not_cleared"
-            if full and self._cleared_full_log and not new
+            if full and self._cleared_full_batch and not new
             else None
         )
-        self._cleared_full_log = full and not keep
+        self._cleared_full_batch = full and not keep
         return not keep
 
     @property
@@ -330,7 +338,13 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
 
     def _add(self, when: datetime, ml: int, src: str, n: int = 1, **extra: Any) -> None:
         self.ledger.add(when, ml, src, n=n, **extra)
-        when = when.replace(tzinfo=None)
+        self._mark_dirty(when.replace(tzinfo=None))
+
+    def _mark_removed(self, ts: str) -> None:
+        self._stats_removed.append(ts)
+        self._mark_dirty(datetime.fromisoformat(ts))
+
+    def _mark_dirty(self, when: datetime) -> None:
         if self._stats_dirty_from is None or when < self._stats_dirty_from:
             self._stats_dirty_from = when
 
@@ -353,6 +367,8 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         self._stored["seen"].append(log.key)
         if not log.is_drink:
             return
+        if replaced := self.ledger.replace_estimate(log.timestamp, log.amount):
+            self._mark_removed(replaced)
         self._add(
             log.timestamp, log.amount, SRC_LOG, temp=log.temperature, tds=log.tds
         )
@@ -489,6 +505,9 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
             if year >= hour_year:
                 entries += await self._async_load_year(year)
         entries += self.ledger.entries
+        removed = self._stats_removed
+        self._stats_removed = []
+        entries += [{"ts": ts, "ml": 0} for ts in removed]
         earlier_years = sum(
             total for y, total in self.ledger.year_totals.items() if int(y) < hour_year
         )
@@ -500,7 +519,10 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
             since,
             base=self.ledger.base_total + earlier_years,
         )
-        if imported and not self._stored.get("stats_imported"):
+        if not imported:
+            self._stats_removed = removed
+            self._mark_dirty(since)
+        elif not self._stored.get("stats_imported"):
             self._stored["stats_imported"] = True
             await self._store.async_save(self._stored)
 
@@ -516,6 +538,7 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         self._stored.pop("last_drink", None)
         self._stored["stats_imported"] = False
         self._stats_dirty_from = None
+        self._stats_removed = []
         async_clear_intake_statistics(self.hass, self.address)
         await self._store.async_save(self._stored)
         self.async_set_updated_data(self._snapshot())

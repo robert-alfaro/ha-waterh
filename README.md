@@ -148,8 +148,8 @@ The bottle has one drink log, and whoever reads it clears it: the phone app does
 does HA. Drinks that HA picked up first won't show in the app, and the other way round.
 
 If the app should still see the drinks HA read, turn on **Keep drink logs on the bottle**.
-The bottle's log only holds about 48 drinks, and when it's full the bottle stops logging,
-so the app then has to sync every few days. HA shows a repair notice if the log fills up.
+The bottle only hands over its 48 oldest drinks at a time, so HA then gets no newer ones
+until the app has synced. HA shows a repair notice when that happens.
 
 ## Drink log and history
 
@@ -159,7 +159,7 @@ drink log, and all the intake sensors are calculated from it. Each record has a 
 | Source | Meaning |
 | --- | --- |
 | `log` | A drink exactly as the bottle logged it. All new records are this. |
-| `counter`, `catchup` | Estimates written by versions 0.4.0 and 0.4.1, where one record can cover several sips. Kept in your history; no longer created. |
+| `counter`, `catchup` | Estimates written by versions 0.4.0 and 0.4.1, where one record can cover several sips. No longer created, and removed when the real log records arrive. |
 | `migrated` | Per-day totals carried over from version 0.3 (one record per day). |
 
 **Storage.** The log lives in `config/.storage/waterh.<bottle address>` (the current
@@ -213,10 +213,10 @@ away/unknown after its timeout. Room-level accuracy needs proxies in several roo
 
 * One connection at a time: if the phone app is connected, HA can't reach the bottle
   until it disconnects (and the other way round).
-* If HA can't reach the bottle for so long that its log fills up (about 48 drinks), drinks
-  after that aren't logged and can't be recovered.
+* The bottle keeps logging while HA can't reach it and HA catches up later. How many drinks
+  it can hold isn't known.
 * Reminder light, bottle name and show-name can't be read from the bottle.
-* Not yet confirmed on hardware: clearing the log from HA, the standalone clock sync and recalibration replies,
+* Not yet confirmed on hardware: the standalone clock sync and recalibration replies,
   and anything on a Vita bottle.
 
 ## Debugging
