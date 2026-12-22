@@ -27,16 +27,15 @@
       "init": {
         "data": {
           "poll_interval": "Poll interval (minutes)",
-          "fetch_logs": "Read drink logs from the bottle",
-          "clear_logs": "Clear logs on the bottle after reading them",
           "sync_time": "Keep the bottle clock in sync",
           "push_today_amount": "Send today's intake to the bottle display",
-          "volume_unit": "Volume unit"
+          "volume_unit": "Volume unit",
+          "keep_logs": "Keep drink logs on the bottle (advanced)"
         },
         "data_description": {
-          "clear_logs": "Only turn this on if you don't use the waterH phone app. Once cleared, the app never sees those drinks.",
           "push_today_amount": "Overwrites the daily total shown by the bottle with what Home Assistant counted.",
-          "volume_unit": "The bottle always measures in mL. This sets the daily goal's unit and the unit new volume sensors start with; Automatic follows your Home Assistant unit system. An existing sensor keeps its unit, which you can change in that entity's settings."
+          "volume_unit": "The bottle always measures in mL. This sets the daily goal's unit and the unit new volume sensors start with; Automatic follows your Home Assistant unit system. An existing sensor keeps its unit, which you can change in that entity's settings.",
+          "keep_logs": "Home Assistant normally deletes the bottle's drink log after saving it, like the waterH app does. Turn this on only if you also use the phone app and it should still see those drinks. The bottle stops logging drinks when its log is full, so the app then has to sync every few days."
         }
       }
     }
@@ -182,7 +181,7 @@
   "services": {
     "get_drinks": {
       "name": "Get drinks",
-      "description": "Returns the drink log of a bottle for a time range (default: today). Each record says whether it came from the bottle's exact offline log or was estimated from its daily counter.",
+      "description": "Returns the drink log of a bottle for a time range (default: today), one record per drink as logged by the bottle.",
       "fields": {
         "config_entry_id": {
           "name": "Bottle",
@@ -218,6 +217,16 @@
     },
     "end_before_start": {
       "message": "The end of the range must be after its start."
+    }
+  },
+  "issues": {
+    "log_full": {
+      "title": "{name}: the drink log is full",
+      "description": "The bottle's drink log is full, so new drinks are no longer recorded. Sync the bottle with the waterH phone app, or turn off **Keep drink logs on the bottle** in this integration's options so Home Assistant clears the log."
+    },
+    "log_not_cleared": {
+      "title": "{name}: the drink log could not be cleared",
+      "description": "Home Assistant saved the bottle's drink log and asked the bottle to delete it, but the log is still full, so new drinks are not recorded. Syncing once with the waterH phone app should clear it. Please report this with debug logs."
     }
   }
 }

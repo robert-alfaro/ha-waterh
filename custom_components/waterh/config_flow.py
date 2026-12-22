@@ -25,8 +25,7 @@ from homeassistant.helpers.selector import (
 
 from .client import WaterHClient, WaterHError
 from .const import (
-    CONF_CLEAR_LOGS,
-    CONF_FETCH_LOGS,
+    CONF_KEEP_LOGS,
     CONF_LOCAL_NAME,
     CONF_MODEL,
     CONF_POLL_INTERVAL,
@@ -35,8 +34,7 @@ from .const import (
     CONF_VOLUME_UNIT,
     DEFAULT_VOLUME_UNIT,
     VOLUME_UNITS,
-    DEFAULT_CLEAR_LOGS,
-    DEFAULT_FETCH_LOGS,
+    DEFAULT_KEEP_LOGS,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PUSH_TODAY_AMOUNT,
     DEFAULT_SYNC_TIME,
@@ -183,14 +181,6 @@ class WaterHOptionsFlow(OptionsFlow):
                         default=opts.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
                     ): vol.All(vol.Coerce(int), vol.Range(min=1, max=1440)),
                     vol.Required(
-                        CONF_FETCH_LOGS,
-                        default=opts.get(CONF_FETCH_LOGS, DEFAULT_FETCH_LOGS),
-                    ): bool,
-                    vol.Required(
-                        CONF_CLEAR_LOGS,
-                        default=opts.get(CONF_CLEAR_LOGS, DEFAULT_CLEAR_LOGS),
-                    ): bool,
-                    vol.Required(
                         CONF_SYNC_TIME,
                         default=opts.get(CONF_SYNC_TIME, DEFAULT_SYNC_TIME),
                     ): bool,
@@ -209,6 +199,10 @@ class WaterHOptionsFlow(OptionsFlow):
                         default=opts.get(
                             CONF_PUSH_TODAY_AMOUNT, DEFAULT_PUSH_TODAY_AMOUNT
                         ),
+                    ): bool,
+                    vol.Required(
+                        CONF_KEEP_LOGS,
+                        default=opts.get(CONF_KEEP_LOGS, DEFAULT_KEEP_LOGS),
                     ): bool,
                 }
             ),

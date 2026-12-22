@@ -7,12 +7,11 @@ Each entry is one amount of water at one time, stored as a small dict:
 ``ts`` is the bottle's local wall-clock time (naive ISO), like the bottle's
 own records. ``src`` says how we know about it:
 
-- ``log``: an exact record from the bottle's offline log.
-- ``counter``: estimated from a rise in the bottle's daily counter between
-  two contacts (several sips may be merged into one entry).
-- ``catchup``: intake the bottle had already counted when HA first read it
-  that day; an amount, not a drink (``n`` = 0).
+- ``log``: an exact record from the bottle's log. The only source of new
+  entries.
 - ``migrated``: one entry per day carried over from the old per-day totals.
+- ``counter``, ``catchup``: estimates from the bottle's daily counter written
+  by 0.4.0 and 0.4.1. Kept as they are, never written anymore.
 
 ``n`` is the number of drinks the entry stands for (1 when absent).
 
@@ -27,8 +26,6 @@ from datetime import datetime
 from typing import Any
 
 SRC_LOG = "log"
-SRC_COUNTER = "counter"
-SRC_CATCHUP = "catchup"
 SRC_MIGRATED = "migrated"
 
 
@@ -93,20 +90,6 @@ class DrinkLedger:
             + sum(self.year_totals.values())
             + sum(e["ml"] for e in self.entries)
         )
-
-    def reduce_catchup(self, day: str, amount: int) -> None:
-        """An exact log record explains part of an earlier catch-up amount."""
-        for entry in self.day(day):
-            if amount <= 0:
-                return
-            if entry["src"] != SRC_CATCHUP:
-                continue
-            taken = min(entry["ml"], amount)
-            entry["ml"] -= taken
-            amount -= taken
-        self.entries[:] = [
-            e for e in self.entries if not (e["src"] == SRC_CATCHUP and e["ml"] <= 0)
-        ]
 
     def pop_years_before(self, year: int) -> dict[int, list[dict[str, Any]]]:
         """Remove and return entries of years before ``year``, by year."""

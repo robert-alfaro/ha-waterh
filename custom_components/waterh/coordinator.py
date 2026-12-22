@@ -14,7 +14,7 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -23,16 +23,15 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from .client import SessionResult, WaterHClient, WaterHError
 from .const import (
     ADVERTISEMENT_REFRESH_COOLDOWN,
+    BOTTLE_LOG_CAPACITY,
     CLOCK_DRIFT_TOLERANCE,
-    CONF_CLEAR_LOGS,
-    CONF_FETCH_LOGS,
+    CONF_KEEP_LOGS,
     CONF_MODEL,
     CONF_POLL_INTERVAL,
     CONF_PUSH_TODAY_AMOUNT,
     CONF_SYNC_TIME,
     CONF_VOLUME_UNIT,
-    DEFAULT_CLEAR_LOGS,
-    DEFAULT_FETCH_LOGS,
+    DEFAULT_KEEP_LOGS,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PUSH_TODAY_AMOUNT,
     DEFAULT_SYNC_TIME,
@@ -60,8 +59,6 @@ from .protocol import (
     Reminder,
 )
 from .ledger import (
-    SRC_CATCHUP,
-    SRC_COUNTER,
     SRC_LOG,
     SRC_MIGRATED,
     DrinkLedger,
@@ -138,6 +135,8 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         self._last_state: BottleState | None = None
         self._last_contact: datetime | None = None
         self._last_refresh_monotonic = 0.0
+        # The previous read found a full log and told the bottle to clear it.
+        self._cleared_full_log = False
         self._unsub_adv: CALLBACK_TYPE | None = None
 
     # ------------------------------------------------------------------ setup
@@ -154,7 +153,7 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         """Load persisted history and start listening for advertisements."""
         self._stored = await self._store.async_load() or {}
         self._stored.setdefault("seen", [])
-        self._stored.setdefault("bottle_last", None)
+        self._stored.pop("bottle_last", None)  # until 0.4.1
         self.ledger = DrinkLedger(self._stored)
         if "daily" in self._stored:
             self._migrate_daily_totals()
@@ -183,6 +182,7 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         if self._unsub_adv:
             self._unsub_adv()
             self._unsub_adv = None
+        ir.async_delete_issue(self.hass, DOMAIN, self._log_issue_id)
         await super().async_shutdown()
 
     @callback
@@ -224,26 +224,25 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         try:
             result = await self.client.run_session(
                 read_state=True,
-                fetch_logs=self._opt(CONF_FETCH_LOGS, DEFAULT_FETCH_LOGS),
-                ack_logs=self._opt(CONF_CLEAR_LOGS, DEFAULT_CLEAR_LOGS),
+                save_logs=self._async_save_logs,
                 commands_after_state=self._after_state_commands,
             )
         except WaterHError as err:
+            # Drinks may have been saved before the connection dropped.
+            self.data = self._snapshot()
             raise UpdateFailed(str(err)) from err
 
         await self._process(result)
 
-        if self._opt(CONF_PUSH_TODAY_AMOUNT, DEFAULT_PUSH_TODAY_AMOUNT):
+        if result.logs_complete and self._opt(
+            CONF_PUSH_TODAY_AMOUNT, DEFAULT_PUSH_TODAY_AMOUNT
+        ):
             today = self._snapshot().today_ml
             if result.state and result.state.today_amount != today:
                 try:
                     await self.client.run_session(
                         read_state=False, commands=[cmd_set_today_amount(today)]
                     )
-                    # Our own write must not look like a drink next time.
-                    if self._stored.get("bottle_last"):
-                        self._stored["bottle_last"]["amount"] = today
-                        await self._store.async_save(self._stored)
                 except WaterHError as err:
                     _LOGGER.debug("Could not push today's amount: %s", err)
 
@@ -264,80 +263,69 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         self._last_contact = dt_util.utcnow()
         self._stored["last_contact"] = self._last_contact.isoformat()
 
-        new_logs = [log for log in result.logs if log.key not in self._seen]
-        for log in sorted(new_logs, key=lambda item: item.timestamp):
-            self._record_log(log)
-        if result.state is not None:
-            self._record_bottle_counter(result.state, new_logs)
+        # Complete logs were already saved during the session; this picks up
+        # what arrived of an interrupted transfer.
+        self._record_new_logs(result)
+        await self._async_persist()
+
+    async def _async_persist(self) -> None:
         self._prune()
         await self._async_archive_past_years()
         await self._store.async_save(self._stored)
         await self._async_flush_statistics()
 
-    def _record_bottle_counter(
-        self, state: BottleState, new_logs: list[WaterLog]
-    ) -> None:
-        """Turn the bottle's own "today" counter into ledger entries.
+    def _record_new_logs(self, result: SessionResult) -> int:
+        """Add log records not seen before; returns how many there were."""
+        new_logs = [log for log in result.logs if log.key not in self._seen]
+        for log in sorted(new_logs, key=lambda item: item.timestamp):
+            self._record_log(log)
+        return len(new_logs)
 
-        Drinks taken while the bottle is reachable are not written to its
-        offline log, so a rise in this counter that the new log records don't
-        explain is a drink. A drop means the counter was reset (the phone app
-        can do this); history never goes backwards because the ledger only
-        grows.
+    async def _async_save_logs(self, result: SessionResult) -> bool:
+        """Store a complete log; returns whether the bottle may delete it.
+
+        The bottle's log is the only source of drinks. It has to be cleared
+        after reading, as the app does: when full, the bottle silently stops
+        logging.
         """
-        amount = state.today_amount
-        if amount is None:
-            return
-        now = dt_util.now()
-        drink_time = state.bottle_time or now.replace(tzinfo=None)
-        day = drink_time.date().isoformat()
-        last = self._stored.get("bottle_last")
-
-        if last is None or last["day"] != day:
-            # First reading of this bottle day. Whatever the bottle counted
-            # before we got here (and the log didn't explain) is recorded as
-            # one catch-up amount: likely several drinks, so not one drink
-            # and no event.
-            self._stored["bottle_last"] = {"day": day, "amount": amount}
-            unexplained = amount - self.ledger.day_total(day)
-            if unexplained > 0:
-                self._add(drink_time, unexplained, SRC_CATCHUP, n=0)
-            return
-
-        previous = last["amount"]
-        delta = amount - previous if amount >= previous else amount
-        if amount < previous:
-            _LOGGER.info(
-                "%s: bottle's daily counter went from %s to %s mL (reset)",
+        new = self._record_new_logs(result)
+        if new:
+            await self._async_persist()
+        keep = self._opt(CONF_KEEP_LOGS, DEFAULT_KEEP_LOGS)
+        full = result.log_records >= BOTTLE_LOG_CAPACITY
+        if full and new and not keep:
+            _LOGGER.warning(
+                "%s: the bottle's log was full (%s records); drinks taken after "
+                "it filled up were not logged",
                 self.address,
-                previous,
-                amount,
+                result.log_records,
             )
-        self._stored["bottle_last"] = {"day": day, "amount": amount}
-        if delta <= 0:
-            return
-
-        # Whatever the offline log did not already explain is a new drink.
-        logged = sum(
-            log.amount
-            for log in new_logs
-            if log.is_drink and log.timestamp.date().isoformat() == day
+        self._update_log_issue(
+            "log_full"
+            if full and keep
+            else "log_not_cleared"
+            if full and self._cleared_full_log and not new
+            else None
         )
-        extra = delta - logged
-        if extra <= 0:
+        self._cleared_full_log = full and not keep
+        return not keep
+
+    @property
+    def _log_issue_id(self) -> str:
+        return f"log_full_{self.config_entry.entry_id}"
+
+    def _update_log_issue(self, translation_key: str | None) -> None:
+        if translation_key is None:
+            ir.async_delete_issue(self.hass, DOMAIN, self._log_issue_id)
             return
-        self._add(drink_time, extra, SRC_COUNTER)
-        self._stored["last_drink"] = {"ts": drink_time.isoformat(), "amount": extra}
-        self.hass.bus.async_fire(
-            EVENT_DRINK,
-            {
-                "address": self.address,
-                "amount": extra,
-                "timestamp": _local(drink_time).isoformat(),
-                "temperature": state.temperature,
-                "tds": state.tds,
-                "source": "bottle_counter",
-            },
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._log_issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=translation_key,
+            translation_placeholders={"name": self.config_entry.title},
         )
 
     def _add(self, when: datetime, ml: int, src: str, n: int = 1, **extra: Any) -> None:
@@ -365,7 +353,6 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
         self._stored["seen"].append(log.key)
         if not log.is_drink:
             return
-        self.ledger.reduce_catchup(log.timestamp.date().isoformat(), log.amount)
         self._add(
             log.timestamp, log.amount, SRC_LOG, temp=log.temperature, tds=log.tds
         )
@@ -520,8 +507,8 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
     async def async_clear_history(self) -> None:
         """Forget every drink and the imported statistics for this bottle.
 
-        The bottle's own counter baseline is kept so its current reading
-        isn't counted again as a drink.
+        The keys of records already read are kept, so any still on the bottle
+        aren't added again.
         """
         for year in list(self.ledger.year_totals):
             await self._year_store(int(year)).async_remove()

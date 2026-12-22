@@ -35,11 +35,13 @@ bluetooth_proxy:
 
 HA never holds the connection open. Every poll interval (30 min by default), and
 whenever the bottle advertises (it wakes when you pick it up or drink), HA connects,
-reads the state and the offline drink log, then disconnects. The phone app keeps
+reads the state and the drink log, then disconnects. The phone app keeps
 working, as long as it isn't connected at that moment.
 
-Pairing and polling only read from the bottle. Nothing on the bottle is changed unless
-you use a control (goal, light, name, buttons) or turn on one of the write options below.
+Once the drink log is saved in HA, HA tells the bottle to delete it, the same as the phone
+app does after a sync. See [Using the phone app too](#using-the-phone-app-too). Nothing
+else on the bottle is changed unless you use a control (goal, light, name, buttons) or
+turn on one of the write options below.
 
 ## Entities: where each value comes from
 
@@ -51,9 +53,9 @@ because the bottle has no such value. Use this table to know what to expect.
 | Battery, Charging, Firmware, Bottle clock | Bottle | Exactly what it reports at each contact. Bottle clock is disabled by default. |
 | Water temperature, TDS, Water level | Bottle, Vita (001) only | The Boost doesn't report these. Water level uses the app's formula. |
 | Daily goal (number) | Bottle (read and write) | Follows the bottle, so a goal set in the phone app shows up in HA too. |
-| Intake today | Drink log (fed by the bottle's daily counter and offline log) | Matches the bottle and app on a normal day. If the counter is reset mid-day (the phone app can do this), HA keeps counting, so it can end up higher than the bottle shows. |
+| Intake today | Drink log | The sum of today's logged drinks. Can be lower than the bottle's display if some drinks never reached HA, for example on the day you add the bottle or when the phone app took them. |
 | Goal progress | Calculated | Intake today ÷ goal, rounded, like the app's "4% of 110 oz". Can go above 100%. |
-| Drinks today, Last drink, Last drink time | HA's estimate | The bottle has no drink counter. Each rise in its daily counter between two contacts counts as one drink, so several sips before HA next connects merge into one drink, timed at that connection. Drinks recovered from the bottle's offline log are exact. |
+| Drinks today, Last drink, Last drink time | Drink log | Every sip the bottle logged, with its own time and amount, no matter how many there were between two contacts. |
 | Total intake | Drink log | Since you added the integration, not the app's lifetime figure. Its long-term history is the imported intake statistic, see [Drink log and history](#drink-log-and-history). |
 | Last contact | HA | When HA last reached the bottle. |
 | Reminder mode, Reminder interval (select), Reminders start / end (time) | Bottle (read and write) | The bottle's hydration reminder. Changes made in the app show up in HA. See [Hydration reminders](#hydration-reminders). |
@@ -63,7 +65,7 @@ because the bottle has no such value. Use this table to know what to expect.
 | Firmware (update) | Bottle + WaterH's server | Installed version from the bottle, latest from WaterH's release list. Check only: see [Firmware updates](#firmware-updates). |
 
 Each new drink fires a `waterh_drink` event with `amount` (mL), `timestamp`,
-`temperature`, `tds` and `source` (`bottle_counter` or `log`).
+`temperature`, `tds` and `source` (always `log`).
 
 ### Live values while the bottle sleeps
 
@@ -133,26 +135,31 @@ an update for the 32oz.
 ## Options
 
 * **Poll interval**: minutes between scheduled contacts (default 30).
-* **Read drink logs from the bottle**: on by default. Recovers drinks from times when
-  nothing was connected.
-* **Clear logs on the bottle after reading**: off by default. Turn it on only if you don't
-  use the phone app. Otherwise the app never sees those drinks.
 * **Keep the bottle clock in sync**: off by default. When on, HA runs Sync clock if the
   bottle's clock is more than 60 s off.
 * **Volume unit**: Automatic (HA unit system), mL or US fl. oz. See [Units](#units).
 * **Send today's intake to the bottle display**: off by default. Overwrites the bottle's
   daily counter with HA's figure.
+* **Keep drink logs on the bottle (advanced)**: off by default. See below.
+
+### Using the phone app too
+
+The bottle has one drink log, and whoever reads it clears it: the phone app does, and so
+does HA. Drinks that HA picked up first won't show in the app, and the other way round.
+
+If the app should still see the drinks HA read, turn on **Keep drink logs on the bottle**.
+The bottle's log only holds about 48 drinks, and when it's full the bottle stops logging,
+so the app then has to sync every few days. HA shows a repair notice if the log fills up.
 
 ## Drink log and history
 
-Every amount of water HA learns about goes into one drink log, and all the intake
-sensors are calculated from it. Each record has a time, an amount and a source:
+The bottle logs every drink with its time and amount. HA copies those records into its own
+drink log, and all the intake sensors are calculated from it. Each record has a source:
 
 | Source | Meaning |
 | --- | --- |
-| `log` | Exact record from the bottle's offline log (drinks taken while nothing was connected). |
-| `counter` | A rise in the bottle's daily counter between two contacts. Sips in between merge into one record, timed at the contact. A shorter poll interval gives finer records. |
-| `catchup` | What the bottle had already counted when HA first read it that day. An amount, not a drink. |
+| `log` | A drink exactly as the bottle logged it. All new records are this. |
+| `counter`, `catchup` | Estimates written by versions 0.4.0 and 0.4.1, where one record can cover several sips. Kept in your history; no longer created. |
 | `migrated` | Per-day totals carried over from version 0.3 (one record per day). |
 
 **Storage.** The log lives in `config/.storage/waterh.<bottle address>` (the current
@@ -162,7 +169,7 @@ the bottle, so **removing and re-adding the bottle keeps its history**.
 
 **Statistics.** The log is also imported into a long-term statistic,
 `waterh:<bottle address>_intake` (mL, running sum), placing each drink in the hour you
-actually drank it, even when the offline log reports it hours later. Chart it with the
+actually drank it, even when HA reads the log hours later. Chart it with the
 statistics-graph card, for example daily totals for the last month:
 
 ```yaml
@@ -206,9 +213,10 @@ away/unknown after its timeout. Room-level accuracy needs proxies in several roo
 
 * One connection at a time: if the phone app is connected, HA can't reach the bottle
   until it disconnects (and the other way round).
-* Drink count and timing are estimates while the bottle is reachable (see the table).
+* If HA can't reach the bottle for so long that its log fills up (about 48 drinks), drinks
+  after that aren't logged and can't be recovered.
 * Reminder light, bottle name and show-name can't be read from the bottle.
-* Not yet confirmed on hardware: the standalone clock sync and recalibration replies,
+* Not yet confirmed on hardware: clearing the log from HA, the standalone clock sync and recalibration replies,
   and anything on a Vita bottle.
 
 ## Debugging

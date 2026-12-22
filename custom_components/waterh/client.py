@@ -63,6 +63,8 @@ class SessionResult:
 
     state: BottleState | None = None
     logs: list[WaterLog] = field(default_factory=list)
+    # Records the bottle sent, including any that could not be parsed.
+    log_records: int = 0
     logs_complete: bool = False
     logs_acknowledged: bool = False
     recalibrate_code: int | None = None
@@ -87,15 +89,19 @@ class WaterHClient:
         self,
         *,
         read_state: bool = True,
-        fetch_logs: bool = False,
-        ack_logs: bool = False,
+        save_logs: Callable[[SessionResult], Awaitable[bool]] | None = None,
         commands: list[bytes] | None = None,
         commands_after_state: Callable[[BottleState], list[bytes]] | None = None,
         recalibrate: bool = False,
         signature: SignatureImage | None = None,
         clear_signature: bool = False,
     ) -> SessionResult:
-        """Connect, perform the requested steps, then disconnect."""
+        """Connect, perform the requested steps, then disconnect.
+
+        With ``save_logs`` the drink log is read as well. Once it has arrived
+        completely, ``save_logs`` must store it and return whether the bottle
+        may delete it.
+        """
         async with self._lock:
             device = self._ble_device_callback()
             if device is None:
@@ -108,8 +114,7 @@ class WaterHClient:
                 return await self._run(
                     device,
                     read_state=read_state,
-                    fetch_logs=fetch_logs,
-                    ack_logs=ack_logs,
+                    save_logs=save_logs,
                     commands=commands or [],
                     commands_after_state=commands_after_state,
                     recalibrate=recalibrate,
@@ -124,8 +129,7 @@ class WaterHClient:
         device: BLEDevice,
         *,
         read_state: bool,
-        fetch_logs: bool,
-        ack_logs: bool,
+        save_logs: Callable[[SessionResult], Awaitable[bool]] | None,
         commands: list[bytes],
         commands_after_state: Callable[[BottleState], list[bytes]] | None,
         recalibrate: bool,
@@ -163,8 +167,10 @@ class WaterHClient:
                     logs_total_bytes = event.data["total_bytes"]
                     logs_received_bytes = 0
                     result.logs.clear()
+                    result.log_records = 0
                 logs_received_bytes += event.data["bytes"]
                 result.logs.extend(event.data["logs"])
+                result.log_records += event.data["count"]
                 if (
                     logs_total_bytes is not None
                     and logs_received_bytes >= logs_total_bytes
@@ -223,7 +229,7 @@ class WaterHClient:
                 for payload in commands_after_state(result.state):
                     await write(payload)
 
-            if fetch_logs:
+            if save_logs:
                 await write(CMD_GET_WATER_LOGS)
                 try:
                     await asyncio.wait_for(logs_done.wait(), LOGS_TIMEOUT)
@@ -234,8 +240,13 @@ class WaterHClient:
                         logs_received_bytes,
                         logs_total_bytes,
                     )
-                if ack_logs and result.logs_complete and result.logs:
-                    await write(cmd_ack_water_logs(len(result.logs)))
+                # Like the app: delete the records only after they are safe.
+                if (
+                    result.logs_complete
+                    and await save_logs(result)
+                    and result.log_records
+                ):
+                    await write(cmd_ack_water_logs(result.log_records))
                     result.logs_acknowledged = True
 
             if clear_signature:
