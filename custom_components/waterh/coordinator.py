@@ -85,7 +85,7 @@ class WaterHData:
     last_drink_ml: int | None
     last_drink_at: datetime | None
     last_contact: datetime | None
-    goal_percent: int | None = None
+    goal_percent: float | None = None
 
 
 def _local(ts: datetime) -> datetime:
@@ -409,7 +409,7 @@ class WaterHCoordinator(DataUpdateCoordinator[WaterHData]):
             last_drink_at=_local(datetime.fromisoformat(last["ts"])) if last else None,
             last_contact=self._last_contact,
             goal_percent=(
-                round(today_ml / goal * 100)
+                round(today_ml / goal * 100, 2)
                 if (goal := self._stored.get("goal"))
                 else None
             ),

@@ -103,6 +103,9 @@ SENSORS: tuple[WaterHSensorDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:bullseye-arrow",
+        # The bottle drops the decimals (9.88% shows as 9%). Keep them here;
+        # the precision shown can be changed per entity.
+        suggested_display_precision=1,
         value_fn=lambda d: d.goal_percent,
         live=False,
     ),

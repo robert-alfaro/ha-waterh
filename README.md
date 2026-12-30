@@ -54,7 +54,7 @@ because the bottle has no such value. Use this table to know what to expect.
 | Water temperature, TDS, Water level | Bottle, Vita (001) only | The Boost doesn't report these. Water level uses the app's formula. |
 | Daily goal (number) | Bottle (read and write) | Follows the bottle, so a goal set in the phone app shows up in HA too. |
 | Intake today | Drink log | The sum of today's logged drinks. Can be lower than the bottle's display if some drinks never reached HA, for example on the day you add the bottle or when the phone app took them. |
-| Goal progress | Calculated | Intake today ÷ goal, rounded, like the app's "4% of 110 oz". Can go above 100%. |
+| Goal progress | Calculated | Intake today ÷ goal, shown with one decimal (change it in the entity's settings). The bottle's display drops the decimals, so 9.9% here is 9% there. Can go above 100%. |
 | Drinks today, Last drink, Last drink time | Drink log | Every sip the bottle logged, with its own time and amount, no matter how many there were between two contacts. |
 | Total intake | Drink log | Since you added the integration, not the app's lifetime figure. Its long-term history is the imported intake statistic, see [Drink log and history](#drink-log-and-history). |
 | Last contact | HA | When HA last reached the bottle. |

@@ -10,7 +10,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from custom_components.waterh import protocol as p
@@ -451,7 +451,7 @@ async def test_cleanup_after_0_4_2(hass: HomeAssistant, hass_storage) -> None:
         await _setup(hass, bottle)
     assert hass.states.get("sensor.waterh_test_intake_today").state == "372"
     assert hass.states.get("sensor.waterh_test_drinks_today").state == "11"
-    assert hass.states.get("sensor.waterh_test_goal_progress").state == "11"
+    assert hass.states.get("sensor.waterh_test_goal_progress").state == "11.45"
     assert hass.states.get("sensor.waterh_test_total_intake").state == "502"
     sources = [e["src"] for e in _stored(hass_storage)["drinks"]]
     assert sources.count("counter") == 1
@@ -524,6 +524,20 @@ async def test_recalibrate_display_text_and_sync(hass: HomeAssistant) -> None:
     assert sync[0][-8:] == bytes.fromhex("072602080014") + bytes.fromhex("0032")
 
 
+async def test_goal_progress_keeps_decimals(hass: HomeAssistant) -> None:
+    """321 of 3250 mL is 9.88%: the bottle shows 9%, a rounded value 10%."""
+    now = dt_util.now().replace(tzinfo=None, second=0, microsecond=0)
+    bottle = FakeBottle(
+        [log_rec(now.replace(hour=0, minute=1), 321)],
+        full_frame=lambda: boost_frame(321, now),
+    )
+    await _setup(hass, bottle)
+    eid = "sensor.waterh_test_goal_progress"
+    assert hass.states.get(eid).state == "9.88"
+    options = er.async_get(hass).async_get(eid).options
+    assert options["sensor"]["suggested_display_precision"] == 1
+
+
 async def test_units_progress_and_show_name(hass: HomeAssistant) -> None:
     """fl oz option, goal progress like the app's "4% of 110 oz", name toggle."""
     now = dt_util.now().replace(tzinfo=None, second=0, microsecond=0)
@@ -541,7 +555,7 @@ async def test_units_progress_and_show_name(hass: HomeAssistant) -> None:
     assert round(float(today.state), 1) == round(130 / 29.574, 1)
     goal = state("number.waterh_test_daily_goal")
     assert goal.state == "110" and goal.attributes["unit_of_measurement"] == "fl. oz."
-    assert state("sensor.waterh_test_goal_progress").state == "4"
+    assert state("sensor.waterh_test_goal_progress").state == "4.0"
 
     a, b = _patched(bottle)
     with a, b:
